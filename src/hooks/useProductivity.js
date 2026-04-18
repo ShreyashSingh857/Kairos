@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useAuth } from './useAuth';
 
 export function useProductivity() {
@@ -7,59 +7,31 @@ export function useProductivity() {
     const queryClient = useQueryClient();
 
     const { data: tasks, isLoading } = useQuery({
-        queryKey: ['tasks', user?.id],
+        queryKey: ['tasks', user?._id],
         queryFn: async () => {
             if (!user) return [];
-            const { data, error } = await supabase
-                .from('tasks')
-                .select('*')
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-            if (error) throw error;
-            return data;
+            return (await api.get('/tasks')).map(task => ({ ...task, id: task._id, user_id: task.userId, project_id: task.projectId, due_date: task.dueDate, is_recurring: task.isRecurring, created_at: task.createdAt }));
         },
         enabled: !!user,
     });
 
     const addTask = useMutation({
-        mutationFn: async (newTask) => {
-            const { data, error } = await supabase
-                .from('tasks')
-                .insert([{ ...newTask, user_id: user.id }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
-        },
+        mutationFn: async (newTask) => api.post('/tasks', { title: newTask.title, description: newTask.description, priority: newTask.priority, status: newTask.status, dueDate: newTask.due_date || newTask.dueDate, duration: newTask.duration, isRecurring: newTask.is_recurring || newTask.isRecurring, projectId: newTask.projectId }),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
     });
 
     const updateTaskStatus = useMutation({
         mutationFn: async ({ taskId, status }) => {
-            const { error } = await supabase
-                .from('tasks')
-                .update({ status })
-                .eq('id', taskId);
-            if (error) throw error;
+            return api.patch(`/tasks/${taskId}`, { status });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
     });
 
     const deleteTask = useMutation({
         mutationFn: async (taskId) => {
-            const { error } = await supabase
-                .from('tasks')
-                .delete()
-                .eq('id', taskId);
-            if (error) throw error;
+            return api.delete(`/tasks/${taskId}`);
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
     });
 
     return {

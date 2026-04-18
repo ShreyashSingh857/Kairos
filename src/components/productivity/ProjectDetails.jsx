@@ -41,14 +41,15 @@ export default function ProjectDetails({ project, onClose }) {
         e.preventDefault();
         await addMilestone.mutateAsync({
             projectId: project.id,
-            milestone: newMilestone
+            title: newMilestone.title,
+            dueDate: newMilestone.due_date
         });
         setNewMilestone({ title: '', due_date: '' });
     };
 
     const toggleStatus = (milestone) => {
         const newStatus = milestone.status === 'completed' ? 'pending' : 'completed';
-        updateMilestoneStatus.mutate({ milestoneId: milestone.id, status: newStatus });
+        updateMilestoneStatus.mutate({ projectId: project.id, milestoneId: milestone.id, status: newStatus });
     };
 
     return (
@@ -79,10 +80,7 @@ export default function ProjectDetails({ project, onClose }) {
                                 project.milestones?.map(milestone => (
                                     <div key={milestone.id} className="flex items-center gap-3 bg-slate-950 p-3 rounded-lg border border-slate-800 group">
                                         <button
-                                            onClick={() => updateMilestoneStatus.mutate({
-                                                milestoneId: milestone.id,
-                                                status: milestone.status === 'completed' ? 'pending' : 'completed'
-                                            })}
+                                            onClick={() => updateMilestoneStatus.mutate({ projectId: project.id, milestoneId: milestone.id, status: milestone.status === 'completed' ? 'pending' : 'completed' })}
                                             className={`shrink-0 transition-colors ${milestone.status === 'completed' ? 'text-green-500' : 'text-slate-600 hover:text-slate-400'
                                                 }`}
                                         >
@@ -107,7 +105,7 @@ export default function ProjectDetails({ project, onClose }) {
                                         </div>
 
                                         <button
-                                            onClick={() => deleteMilestone.mutate(milestone.id)}
+                                            onClick={() => deleteMilestone.mutate({ projectId: project.id, milestoneId: milestone.id })}
                                             className="text-slate-600 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
                                         >
                                             <Trash2 className="w-4 h-4" />
@@ -153,7 +151,7 @@ export default function ProjectDetails({ project, onClose }) {
                             {/* Owner */}
                             <div className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-full border border-slate-800">
                                 <div className="w-6 h-6 rounded-full bg-purple-500/20 flex items-center justify-center text-xs font-bold text-purple-400">
-                                    {project.user_id === project.profiles?.id ? 'You' : 'Ow'}
+                                    {project.isOwner ? 'You' : 'Ow'}
                                 </div>
                                 <span className="text-sm text-slate-300">Owner</span>
                             </div>
@@ -161,14 +159,14 @@ export default function ProjectDetails({ project, onClose }) {
                             {/* Other Members */}
                             {project.project_members?.map(member => (
                                 <div key={member.user_id} className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-full border border-slate-800">
-                                    {member.profiles?.avatar_url ? (
-                                        <img src={member.profiles.avatar_url} alt={member.profiles.full_name} className="w-6 h-6 rounded-full" />
+                                    {member.avatar_url ? (
+                                        <img src={member.avatar_url} alt={member.full_name || member.user_id} className="w-6 h-6 rounded-full" />
                                     ) : (
                                         <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-xs font-bold text-slate-400">
-                                            {member.profiles?.full_name?.[0] || '?'}
+                                            {member.full_name?.[0] || '?'}
                                         </div>
                                     )}
-                                    <span className="text-sm text-slate-300">{member.profiles?.full_name}</span>
+                                    <span className="text-sm text-slate-300">{member.full_name || member.user_id}</span>
                                     <span className="text-xs text-slate-500 capitalize">({member.role})</span>
                                 </div>
                             ))}

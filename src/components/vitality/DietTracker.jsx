@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Utensils, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { supabase } from '../../lib/supabase';
+import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { format } from 'date-fns';
 import { FOOD_DATABASE } from '../../data/foodDatabase';
@@ -44,34 +44,10 @@ export default function DietTracker({ onUpdate }) {
         const formattedDate = format(date, 'yyyy-MM-dd');
 
         // Fetch Logs
-        const { data: logsData, error: logsError } = await supabase
-            .from('food_logs')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('date', formattedDate)
-            .order('created_at', { ascending: true });
-
-        if (logsError) console.error('Error fetching food logs:', logsError);
-        else setLogs(logsData || []);
-
-        // Fetch Daily Metrics (for totals if logs are archived)
-        const { data: metricsData, error: metricsError } = await supabase
-            .from('daily_metrics')
-            .select('calories_consumed, protein_consumed, carbs_consumed, fats_consumed')
-            .eq('user_id', user.id)
-            .eq('date', formattedDate)
-            .single();
-
-        if (!metricsError && metricsData) {
-            setDailyTotals({
-                calories: metricsData.calories_consumed || 0,
-                protein: metricsData.protein_consumed || 0,
-                carbs: metricsData.carbs_consumed || 0,
-                fats: metricsData.fats_consumed || 0
-            });
-        } else {
-            setDailyTotals(null);
-        }
+        const logsData = await api.get(`/vitality/food-logs?date=${formattedDate}`);
+        setLogs((logsData || []).map(log => ({ ...log, id: log._id, food_name: log.foodName })));
+        const metricsData = await api.get(`/vitality/metrics?date=${formattedDate}`);
+        setDailyTotals(metricsData ? { calories: metricsData.caloriesConsumed || 0, protein: metricsData.proteinConsumed || 0, carbs: metricsData.carbsConsumed || 0, fats: metricsData.fatsConsumed || 0 } : null);
 
         setLoading(false);
     };
@@ -119,44 +95,17 @@ export default function DietTracker({ onUpdate }) {
         // Update local state for immediate feedback
         setDailyTotals(totals);
 
-        const { error } = await supabase
-            .from('daily_metrics')
-            .upsert({
-                user_id: user.id,
-                date: format(date, 'yyyy-MM-dd'),
-                calories_consumed: totals.calories,
-                protein_consumed: totals.protein,
-                carbs_consumed: totals.carbs,
-                fats_consumed: totals.fats
-            }, { onConflict: 'user_id, date' });
-
-        if (error) console.error('Error syncing daily metrics:', error);
-        else if (onUpdate) onUpdate(); // Trigger refresh in parent
+        await api.put('/vitality/metrics', { date: format(date, 'yyyy-MM-dd'), caloriesConsumed: totals.calories, proteinConsumed: totals.protein, carbsConsumed: totals.carbs, fatsConsumed: totals.fats });
+        if (onUpdate) onUpdate();
     };
 
     const handleAddLog = async (e) => {
         e.preventDefault();
         if (!newLog.name) return;
 
-        const { data, error } = await supabase
-            .from('food_logs')
-            .insert([{
-                user_id: user.id,
-                date: format(date, 'yyyy-MM-dd'),
-                food_name: newLog.name,
-                calories: parseInt(newLog.calories) || 0,
-                protein: parseInt(newLog.protein) || 0,
-                carbs: parseInt(newLog.carbs) || 0,
-                fats: parseInt(newLog.fats) || 0
-            }])
-            .select()
-            .single();
-
-        if (error) {
-            console.error('Error adding food log:', error);
-            toast.error('Failed to add food log');
-        } else {
-            const updatedLogs = [...logs, data];
+        const data = await api.post('/vitality/food-logs', { date: format(date, 'yyyy-MM-dd'), foodName: newLog.name, calories: parseInt(newLog.calories) || 0, protein: parseInt(newLog.protein) || 0, carbs: parseInt(newLog.carbs) || 0, fats: parseInt(newLog.fats) || 0 });
+        if (data) {
+            const updatedLogs = [...logs, { ...data, id: data._id, food_name: data.foodName }];
             setLogs(updatedLogs);
             syncDailyMetrics(updatedLogs);
             resetForm();
@@ -172,13 +121,8 @@ export default function DietTracker({ onUpdate }) {
     };
 
     const handleDeleteLog = async (id) => {
-        const { error } = await supabase
-            .from('food_logs')
-            .delete()
-            .eq('id', id);
-
-        if (error) console.error('Error deleting food log:', error);
-        else {
+        await api.delete(`/vitality/food-logs/${id}`);
+        {
             const updatedLogs = logs.filter(l => l.id !== id);
             setLogs(updatedLogs);
             syncDailyMetrics(updatedLogs);

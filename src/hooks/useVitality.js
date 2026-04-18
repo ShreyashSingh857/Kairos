@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useAuth } from './useAuth';
 
 export function useVitality() {
@@ -8,58 +8,20 @@ export function useVitality() {
     const today = new Date().toISOString().split('T')[0];
 
     const { data: metrics, isLoading, refetch } = useQuery({
-        queryKey: ['vitality', user?.id, today],
+        queryKey: ['vitality', user?._id, today],
         queryFn: async () => {
             if (!user) return null;
-
-            const { data, error } = await supabase
-                .from('daily_metrics')
-                .select('*')
-                .eq('user_id', user.id)
-                .eq('date', today)
-                .maybeSingle();
-
-            if (error) throw error;
-
-            // Return default structure if no data exists for today
-            return data || {
-                calories_consumed: 0,
-                protein_consumed: 0,
-                water_intake: 0,
-                sleep_hours: 0,
-                mood_rating: 5,
-                calories_burned: 0, // Ensure this defaults to 0
-            };
+            const data = await api.get(`/vitality/metrics?date=${today}`);
+            return data ? { ...data, calories_consumed: data.caloriesConsumed || 0, protein_consumed: data.proteinConsumed || 0, carbs_consumed: data.carbsConsumed || 0, fats_consumed: data.fatsConsumed || 0, calories_burned: data.caloriesBurned || 0, water_intake: data.waterIntake || 0, mood_rating: data.moodRating || 5, sleep_hours: data.sleepHours || 0 } : { calories_consumed: 0, protein_consumed: 0, carbs_consumed: 0, fats_consumed: 0, calories_burned: 0, water_intake: 0, mood_rating: 5, sleep_hours: 0 };
         },
         enabled: !!user,
     });
 
     const updateMetric = useMutation({
         mutationFn: async (updates) => {
-            // First check if a record exists
-            const { data: existing } = await supabase
-                .from('daily_metrics')
-                .select('id')
-                .eq('user_id', user.id)
-                .eq('date', today)
-                .maybeSingle();
-
-            if (existing) {
-                const { error } = await supabase
-                    .from('daily_metrics')
-                    .update(updates)
-                    .eq('id', existing.id);
-                if (error) throw error;
-            } else {
-                const { error } = await supabase
-                    .from('daily_metrics')
-                    .insert([{ ...updates, user_id: user.id, date: today }]);
-                if (error) throw error;
-            }
+            return api.put('/vitality/metrics', { date: today, caloriesConsumed: updates.calories_consumed, proteinConsumed: updates.protein_consumed, carbsConsumed: updates.carbs_consumed, fatsConsumed: updates.fats_consumed, caloriesBurned: updates.calories_burned, waterIntake: updates.water_intake, moodRating: updates.mood_rating, sleepHours: updates.sleep_hours });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['vitality', user?.id, today]);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['vitality', user?._id, today] }),
     });
 
     return {

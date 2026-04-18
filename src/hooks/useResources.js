@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useAuth } from './useAuth';
 
 export function useResources(projectId = null, chapterId = null) {
@@ -10,24 +10,10 @@ export function useResources(projectId = null, chapterId = null) {
     const { data: resources, isLoading } = useQuery({
         queryKey: ['resources', projectId, chapterId],
         queryFn: async () => {
-            let query = supabase
-                .from('resources')
-                .select('*')
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-
-            if (projectId) {
-                query = query.eq('project_id', projectId);
-            } else if (chapterId) {
-                query = query.eq('chapter_id', chapterId);
-            } else {
-                // If neither is provided, return empty (or all resources if that was the intent, but usually we want context)
-                return [];
-            }
-
-            const { data, error } = await query;
-            if (error) throw error;
-            return data;
+            if (!projectId && !chapterId) return [];
+            const ownerType = projectId ? 'project' : 'chapter';
+            const ownerId = projectId || chapterId;
+            return (await api.get(`/resources?ownerType=${ownerType}&ownerId=${ownerId}`)).map(resource => ({ ...resource, id: resource._id }));
         },
         enabled: !!user && (!!projectId || !!chapterId),
     });
@@ -35,55 +21,30 @@ export function useResources(projectId = null, chapterId = null) {
     // Add a new resource
     const addResource = useMutation({
         mutationFn: async (newResource) => {
-            const { data, error } = await supabase
-                .from('resources')
-                .insert([{
-                    ...newResource,
-                    user_id: user.id,
-                    project_id: projectId, // Context is passed from hook usage
-                    chapter_id: chapterId
-                }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
+            return api.post('/resources', { ...newResource, ownerType: projectId ? 'project' : 'chapter', ownerId: projectId || chapterId, isPublic: !!newResource.is_public });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['resources', projectId, chapterId]);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['resources', projectId, chapterId] }),
     });
 
     // Upload a file to storage
-    const uploadFile = async (file) => {
-        const fileExt = file.name.split('.').pop();
-        const fileName = `${Math.random().toString(36).substring(2)}_${Date.now()}.${fileExt}`;
-        const filePath = `public/${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-            .from('resources')
-            .upload(filePath, file);
-
-        if (uploadError) throw uploadError;
-
-        const { data } = supabase.storage
-            .from('resources')
-            .getPublicUrl(filePath);
-
-        return data.publicUrl;
+    const uploadFile = async (file, metadata = {}) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('ownerType', metadata.ownerType || (projectId ? 'project' : 'chapter'));
+        formData.append('ownerId', metadata.ownerId || projectId || chapterId);
+        formData.append('title', metadata.title || file.name);
+        formData.append('type', metadata.type || 'file');
+        if (metadata.isPublic) formData.append('isPublic', 'true');
+        const resource = await api.upload('/resources/upload', formData);
+        return resource.url;
     };
 
     // Delete a resource
     const deleteResource = useMutation({
         mutationFn: async (resourceId) => {
-            const { error } = await supabase
-                .from('resources')
-                .delete()
-                .eq('id', resourceId);
-            if (error) throw error;
+            return api.delete(`/resources/${resourceId}`);
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['resources', projectId, chapterId]);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['resources', projectId, chapterId] }),
     });
 
     return {
@@ -103,18 +64,7 @@ export function usePublicResources() {
         queryFn: async () => {
             if (!user) return [];
 
-            // RLS policy "Users can view public resources from their institution" handles the filtering
-            const { data, error } = await supabase
-                .from('resources')
-                .select(`
-                    *,
-                    profiles:user_id (full_name, avatar_url)
-                `)
-                .eq('is_public', true)
-                .order('created_at', { ascending: false });
-
-            if (error) throw error;
-            return data;
+            return (await api.get('/resources?isPublic=true')).map(resource => ({ ...resource, id: resource._id }));
         },
         enabled: !!user,
     });

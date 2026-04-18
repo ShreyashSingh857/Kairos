@@ -14,16 +14,11 @@ export default function ResourceList({ projectId, chapterId }) {
         e.preventDefault();
         setIsUploading(true);
         try {
-            let finalUrl = newResource.url;
-
             if (selectedFile) {
-                finalUrl = await uploadFile(selectedFile);
+                await uploadFile(selectedFile, { title: newResource.title, type: newResource.type, isPublic: newResource.is_public });
+            } else {
+                await addResource.mutateAsync({ ...newResource, is_public: newResource.is_public });
             }
-
-            await addResource.mutateAsync({
-                ...newResource,
-                url: finalUrl
-            });
 
             setIsAdding(false);
             setNewResource({ title: '', type: 'link', url: '', is_public: false });

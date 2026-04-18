@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Loader2, Flame, Droplets, Moon, Smile, RefreshCw, Utensils, Activity, HeartPulse } from 'lucide-react';
 import { useVitality } from '../hooks/useVitality';
 import { useAuth } from '../hooks/useAuth';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import MetricCard from '../components/vitality/MetricCard';
 import GoalSuccessModal from '../components/vitality/GoalSuccessModal';
 import DietPlanner from '../components/vitality/DietPlanner';
@@ -28,14 +28,9 @@ export default function VitalityHub() {
     const fetchExerciseSummary = async () => {
         if (!user) return;
         const today = format(new Date(), 'yyyy-MM-dd');
-        const { data, error } = await supabase
-            .from('exercise_logs')
-            .select('calories_burned')
-            .eq('user_id', user.id)
-            .eq('date', today);
-
-        if (!error && data) {
-            const total = data.reduce((acc, log) => acc + (log.calories_burned || 0), 0);
+        const data = await api.get(`/vitality/exercise-logs?date=${today}`);
+        if (data) {
+            const total = data.reduce((acc, log) => acc + (log.calories_burned || log.caloriesBurned || 0), 0);
             setTodayExerciseBurn(total);
         }
     };
@@ -48,24 +43,19 @@ export default function VitalityHub() {
     }, [user]);
 
     async function fetchProfileData() {
-        const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', user.id)
-            .single();
-
+        const data = await api.get('/users/me');
         if (data) {
             setProfile(data);
             setTargets({
-                calories: data.caloric_target || 2000,
-                hydration: data.hydration_target || 2500
+                calories: data.caloricTarget || 2000,
+                hydration: data.hydrationTarget || 2500
             });
 
             // Calculate BMR & TDEE
             if (data.weight && data.height && data.gender && data.dob) {
                 const calculatedBMR = calculateBMR(data.weight, data.height, data.gender, data.dob);
                 setBmr(calculatedBMR);
-                setTdee(calculateTDEE(calculatedBMR, data.activity_level || 'sedentary'));
+                setTdee(calculateTDEE(calculatedBMR, data.activityLevel || 'sedentary'));
             }
         }
     }

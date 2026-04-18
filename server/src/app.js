@@ -1,0 +1,38 @@
+import express from 'express';
+import dns from 'node:dns';
+import cors from 'cors';
+import helmet from 'helmet';
+import passport from 'passport';
+import dotenv from 'dotenv';
+import { connectDB } from './config/db.js';
+import { configurePassport } from './config/passport.js';
+import authRoutes from './routes/auth.js';
+import subjectRoutes from './routes/subjects.js';
+import projectRoutes from './routes/projects.js';
+import taskRoutes from './routes/tasks.js';
+import vitalityRoutes from './routes/vitality.js';
+import resourceRoutes from './routes/resources.js';
+import institutionRoutes from './routes/institutions.js';
+import fileRoutes from './routes/files.js';
+import userRoutes from './routes/users.js';
+dotenv.config();
+dns.setDefaultResultOrder('ipv4first');
+configurePassport();
+await connectDB();
+
+const app = express();
+app.use(helmet());
+app.use(cors({ origin: process.env.CLIENT_URL, credentials: false }));
+app.use(express.json());
+app.use(passport.initialize());
+app.use('/api/auth', authRoutes);
+app.use('/api/files', fileRoutes);
+app.use('/api/subjects', subjectRoutes);
+app.use('/api/projects', projectRoutes);
+app.use('/api/tasks', taskRoutes);
+app.use('/api/vitality', vitalityRoutes);
+app.use('/api/resources', resourceRoutes);
+app.use('/api/institutions', institutionRoutes);
+app.use('/api/users', userRoutes);
+
+export default app;

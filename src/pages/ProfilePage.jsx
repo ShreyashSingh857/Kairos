@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { User, Save, Loader2, Activity, Building2, Check, Camera, Upload, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../hooks/useAuth';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useInstitutions } from '../hooks/useInstitutions';
 
 export default function ProfilePage() {
@@ -40,31 +40,22 @@ export default function ProfilePage() {
         async function fetchProfile() {
             if (!user) return;
             try {
-                const { data, error } = await supabase
-                    .from('profiles')
-                    .select('*, institutions(name)')
-                    .eq('id', user.id)
-                    .single();
-
-                if (error) throw error;
+                const data = await api.get('/users/me');
                 if (data) {
                     setProfile({
                         username: data.username || '',
-                        full_name: data.full_name || '',
-                        avatar_url: data.avatar_url || '',
-                        caloric_target: data.caloric_target || 2000,
-                        hydration_target: data.hydration_target || 2500,
+                        full_name: data.fullName || '',
+                        avatar_url: data.avatarUrl || '',
+                        caloric_target: data.caloricTarget || 2000,
+                        hydration_target: data.hydrationTarget || 2500,
                         weight: data.weight || '',
                         height: data.height || '',
-                        institution_id: data.institution_id,
+                        institution_id: data.institutionId || null,
                         gender: data.gender || '',
                         dob: data.dob || '',
-                        activity_level: data.activity_level || '',
-                        fitness_goal: data.fitness_goal || ''
+                        activity_level: data.activityLevel || '',
+                        fitness_goal: data.fitnessGoal || ''
                     });
-                    if (data.institutions?.name) {
-                        setInstitutionSearch(data.institutions.name);
-                    }
                 }
             } catch (error) {
                 console.error('Error fetching profile:', error);
@@ -141,20 +132,10 @@ export default function ProfilePage() {
             }
 
             const file = event.target.files[0];
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${user.id}-${Math.random()}.${fileExt}`;
-            const filePath = `${fileName}`;
-
-            const { error: uploadError } = await supabase.storage
-                .from('avatars')
-                .upload(filePath, file);
-
-            if (uploadError) {
-                throw uploadError;
-            }
-
-            const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-            setProfile(prev => ({ ...prev, avatar_url: data.publicUrl }));
+            const formData = new FormData();
+            formData.append('file', file);
+            const data = await api.upload('/users/me/avatar', formData);
+            setProfile(prev => ({ ...prev, avatar_url: data.avatarUrl || '' }));
         } catch (error) {
             toast.error('Error uploading avatar: ' + error.message);
         } finally {
@@ -192,29 +173,20 @@ export default function ProfilePage() {
                 finalInstitutionId = null;
             }
 
-            const updates = {
-                ...profile,
+            await api.patch('/users/me', {
+                username: profile.username,
+                fullName: profile.full_name,
+                avatarUrl: profile.avatar_url,
+                caloricTarget: parseInt(profile.caloric_target) || 0,
+                hydrationTarget: parseInt(profile.hydration_target) || 0,
                 weight: profile.weight === '' ? null : parseFloat(profile.weight),
                 height: profile.height === '' ? null : parseFloat(profile.height),
-                caloric_target: parseInt(profile.caloric_target) || 0,
-                hydration_target: parseInt(profile.hydration_target) || 0,
-                institution_id: finalInstitutionId,
-                updated_at: new Date(),
-            };
-
-            console.log("Sending updates:", updates); // Debug log
-
-            const { error } = await supabase
-                .from('profiles')
-                .update(updates)
-                .eq('id', user.id);
-
-            if (error) {
-                if (error.code === '23505') { // Unique violation code
-                    throw new Error('Username already taken. Please choose another.');
-                }
-                throw error;
-            }
+                institutionId: finalInstitutionId,
+                gender: profile.gender,
+                dob: profile.dob,
+                activityLevel: profile.activity_level,
+                fitnessGoal: profile.fitness_goal,
+            });
             toast.success('Profile updated successfully!');
         } catch (error) {
             console.error('Error updating profile:', error);
@@ -241,10 +213,7 @@ export default function ProfilePage() {
             const chunkSize = 100;
             for (let i = 0; i < uniqueColleges.length; i += chunkSize) {
                 const chunk = uniqueColleges.slice(i, i + chunkSize);
-                const { error } = await supabase
-                    .from('institutions')
-                    .upsert(chunk, { onConflict: 'name', ignoreDuplicates: true });
-                if (error) console.error('Chunk error:', error);
+                for (const institution of chunk) await api.post('/institutions', institution);
             }
 
             toast.success(`Database synced! Processed ${uniqueColleges.length} colleges.`);

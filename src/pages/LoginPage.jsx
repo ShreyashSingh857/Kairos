@@ -29,7 +29,7 @@ export default function LoginPage() {
                 navigate('/dashboard');
             } else {
                 await signUp(email, password);
-                setError('Check your email for the confirmation link!');
+                navigate('/dashboard');
             }
         } catch (err) {
             setError(err.message);

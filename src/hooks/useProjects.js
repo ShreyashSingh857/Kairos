@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useAuth } from './useAuth';
 
 export function useProjects() {
@@ -8,58 +8,17 @@ export function useProjects() {
 
     // Fetch projects where user is owner OR member
     const { data: projects, isLoading } = useQuery({
-        queryKey: ['projects', user?.id],
+        queryKey: ['projects', user?._id],
         queryFn: async () => {
             if (!user) return [];
 
-            // 1. Fetch owned projects
-            const { data: ownedProjects, error: ownedError } = await supabase
-                .from('projects')
-                .select(`
-                    *,
-                    project_milestones (id, title, status, due_date),
-                    project_members (user_id, role, profiles(full_name, avatar_url))
-                `)
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-
-            if (ownedError) throw ownedError;
-
-            // 2. Fetch shared projects
-            const { data: memberProjects, error: memberError } = await supabase
-                .from('project_members')
-                .select(`
-                    project:projects (
-                        *,
-                        project_milestones (id, title, status, due_date),
-                        project_members (user_id, role, profiles(full_name, avatar_url))
-                    )
-                `)
-                .eq('user_id', user.id);
-
-            if (memberError) throw memberError;
-
-            // Combine and format
-            const allProjects = [
-                ...ownedProjects,
-                ...memberProjects.map(mp => mp.project)
-            ];
-
-            // Remove duplicates (if any) and calculate progress
-            const uniqueProjects = Array.from(new Map(allProjects.map(p => [p.id, p])).values());
-
-            return uniqueProjects.map(project => {
-                const totalMilestones = project.project_milestones?.length || 0;
-                const completedMilestones = project.project_milestones?.filter(m => m.status === 'completed').length || 0;
+            return (await api.get('/projects')).map(project => {
+                const milestones = (project.milestones || []).map(milestone => ({ ...milestone, id: milestone._id, due_date: milestone.dueDate, created_at: milestone.createdAt }));
+                const totalMilestones = milestones.length;
+                const completedMilestones = milestones.filter(milestone => milestone.status === 'completed').length;
                 const progress = totalMilestones > 0 ? Math.round((completedMilestones / totalMilestones) * 100) : 0;
-
-                return {
-                    ...project,
-                    progress,
-                    totalMilestones,
-                    completedMilestones,
-                    isOwner: project.user_id === user.id
-                };
+                const members = (project.members || []).map(member => ({ ...member, user_id: member.userId, joined_at: member.joinedAt }));
+                return { ...project, id: project._id, user_id: project.userId, project_milestones: milestones, project_members: members, milestones, members, progress, totalMilestones, completedMilestones, isOwner: String(project.userId) === String(user._id) };
             });
         },
         enabled: !!user,
@@ -67,98 +26,50 @@ export function useProjects() {
 
     const addProject = useMutation({
         mutationFn: async (newProject) => {
-            const { data, error } = await supabase
-                .from('projects')
-                .insert([{ ...newProject, user_id: user.id }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
+            return api.post('/projects', newProject);
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const deleteProject = useMutation({
         mutationFn: async (projectId) => {
-            const { error } = await supabase
-                .from('projects')
-                .delete()
-                .eq('id', projectId);
-            if (error) throw error;
+            return api.delete(`/projects/${projectId}`);
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const addMilestone = useMutation({
         mutationFn: async ({ projectId, title, dueDate }) => {
-            const { data, error } = await supabase
-                .from('project_milestones')
-                .insert([{ project_id: projectId, title, due_date: dueDate }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
+            return api.post(`/projects/${projectId}/milestones`, { title, dueDate });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const updateMilestoneStatus = useMutation({
-        mutationFn: async ({ milestoneId, status }) => {
-            const { error } = await supabase
-                .from('project_milestones')
-                .update({ status })
-                .eq('id', milestoneId);
-            if (error) throw error;
+        mutationFn: async ({ projectId, milestoneId, status }) => {
+            return api.patch(`/projects/${projectId}/milestones/${milestoneId}`, { status });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const deleteMilestone = useMutation({
-        mutationFn: async (milestoneId) => {
-            const { error } = await supabase
-                .from('project_milestones')
-                .delete()
-                .eq('id', milestoneId);
-            if (error) throw error;
+        mutationFn: async ({ projectId, milestoneId }) => {
+            return api.delete(`/projects/${projectId}/milestones/${milestoneId}`);
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const addMember = useMutation({
         mutationFn: async ({ projectId, userId, role = 'editor' }) => {
-            const { data, error } = await supabase
-                .from('project_members')
-                .insert([{ project_id: projectId, user_id: userId, role }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
+            return api.post(`/projects/${projectId}/members`, { userId, role });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['projects']);
-        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
     });
 
     const searchUsers = async (query) => {
         if (!query || query.length < 3) return [];
-        const { data, error } = await supabase
-            .from('profiles')
-            .select('id, full_name, avatar_url, username') // Assuming username exists, or use email if available/safe
-            .ilike('full_name', `%${query}%`)
-            .limit(5);
-
-        if (error) throw error;
-        return data;
+        const data = await api.get(`/projects/search-users?q=${encodeURIComponent(query)}`);
+        return data.map(user => ({ ...user, id: user._id, full_name: user.fullName, avatar_url: user.avatarUrl }));
     };
 
     return {

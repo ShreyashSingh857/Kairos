@@ -8,13 +8,13 @@ export default function AttendanceHistory({ subject, onClose }) {
 
     const handleDelete = (logId) => {
         if (window.confirm('Are you sure you want to delete this record?')) {
-            deleteAttendanceLog.mutate(logId);
+            deleteAttendanceLog.mutate({ subjectId: subject.id, logId });
         }
     };
 
     const handleToggleStatus = (log) => {
         const newStatus = log.status === 'present' ? 'absent' : 'present';
-        updateAttendanceLog.mutate({ logId: log.id, status: newStatus });
+        updateAttendanceLog.mutate({ subjectId: subject.id, logId: log.id, status: newStatus });
     };
 
     return (

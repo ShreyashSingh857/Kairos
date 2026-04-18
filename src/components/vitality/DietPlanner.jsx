@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, ChevronLeft, ChevronRight, Utensils } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { supabase } from '../../lib/supabase';
+import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -23,15 +23,8 @@ export default function DietPlanner() {
 
     const fetchMeals = async () => {
         setLoading(true);
-        const { data, error } = await supabase
-            .from('diet_plans')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('day_of_week', selectedDay)
-            .order('created_at', { ascending: true });
-
-        if (error) console.error('Error fetching meals:', error);
-        else setMeals(data || []);
+        const data = await api.get(`/vitality/diet-plans?dayOfWeek=${selectedDay}`);
+        setMeals((data || []).map(meal => ({ ...meal, id: meal._id, meal_type: meal.mealType, meal_name: meal.mealName })));
         setLoading(false);
     };
 
@@ -39,39 +32,17 @@ export default function DietPlanner() {
         e.preventDefault();
         if (!newMeal.name) return;
 
-        const { data, error } = await supabase
-            .from('diet_plans')
-            .insert([{
-                user_id: user.id,
-                day_of_week: selectedDay,
-                meal_type: newMeal.type,
-                meal_name: newMeal.name,
-                calories: parseInt(newMeal.calories) || 0,
-                protein: parseInt(newMeal.protein) || 0,
-                carbs: parseInt(newMeal.carbs) || 0,
-                fats: parseInt(newMeal.fats) || 0
-            }])
-            .select()
-            .single();
-
-        if (error) {
-            console.error('Error adding meal:', error);
-            toast.error('Failed to add meal');
-        } else {
-            setMeals([...meals, data]);
+        const data = await api.post('/vitality/diet-plans', { dayOfWeek: selectedDay, mealType: newMeal.type, mealName: newMeal.name, calories: parseInt(newMeal.calories) || 0, protein: parseInt(newMeal.protein) || 0, carbs: parseInt(newMeal.carbs) || 0, fats: parseInt(newMeal.fats) || 0 });
+        if (data) {
+            setMeals([...meals, { ...data, id: data._id, meal_type: data.mealType, meal_name: data.mealName }]);
             setNewMeal({ type: 'Breakfast', name: '', calories: '', protein: '', carbs: '', fats: '' });
             setIsAdding(false);
         }
     };
 
     const handleDeleteMeal = async (id) => {
-        const { error } = await supabase
-            .from('diet_plans')
-            .delete()
-            .eq('id', id);
-
-        if (error) console.error('Error deleting meal:', error);
-        else setMeals(meals.filter(m => m.id !== id));
+        await api.delete(`/vitality/diet-plans/${id}`);
+        setMeals(meals.filter(m => m.id !== id));
     };
 
     const getMealsByType = (type) => meals.filter(m => m.meal_type === type);

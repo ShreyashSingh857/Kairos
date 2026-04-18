@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useAuth } from './useAuth';
 
 export function useSubjects() {
@@ -7,127 +7,30 @@ export function useSubjects() {
     const queryClient = useQueryClient();
 
     const { data: subjects, isLoading } = useQuery({
-        queryKey: ['subjects', user?.id],
+        queryKey: ['subjects', user?._id],
         queryFn: async () => {
             if (!user) return [];
-
-            // Fetch subjects with their attendance logs and chapters
-            const { data, error } = await supabase
-                .from('subjects')
-                .select(`
-          *,
-          attendance_logs (id, status, created_at),
-          chapters (status)
-        `)
-                .eq('user_id', user.id)
-                .order('created_at', { foreignTable: 'attendance_logs', ascending: false });
-
-            if (error) throw error;
-
-            // Calculate attendance percentage and study progress for each subject
+            const data = await api.get('/subjects');
             return data.map(subject => {
-                // Attendance
-                const totalClasses = subject.attendance_logs.length;
-                const presentClasses = subject.attendance_logs.filter(log => log.status === 'present').length;
+                const chapters = (subject.chapters || []).map(chapter => ({ ...chapter, id: chapter._id, revision_count: chapter.revisionCount, created_at: chapter.createdAt }));
+                const attendanceLogs = (subject.attendanceLogs || []).map(log => ({ ...log, id: log._id, created_at: log.createdAt }));
+                const totalClasses = attendanceLogs.length;
+                const presentClasses = attendanceLogs.filter(log => log.status === 'present').length;
                 const attendancePercentage = totalClasses > 0 ? Math.round((presentClasses / totalClasses) * 100) : 100;
-
-                // Study Progress
-                const totalChapters = subject.chapters.length;
-                const masteredChapters = subject.chapters.filter(ch => ch.status === 'mastered').length;
+                const totalChapters = chapters.length;
+                const masteredChapters = chapters.filter(chapter => chapter.status === 'mastered').length;
                 const studyProgress = totalChapters > 0 ? Math.round((masteredChapters / totalChapters) * 100) : 0;
-
-                return {
-                    ...subject,
-                    attendancePercentage,
-                    totalClasses,
-                    presentClasses,
-                    studyProgress,
-                    totalChapters,
-                    masteredChapters
-                };
+                return { ...subject, id: subject._id, professor_name: subject.professorName, target_attendance: subject.targetAttendance, attendance_logs: attendanceLogs, chapters, attendanceLogs, attendancePercentage, totalClasses, presentClasses, studyProgress, totalChapters, masteredChapters };
             });
         },
         enabled: !!user,
     });
 
-    const addSubject = useMutation({
-        mutationFn: async (newSubject) => {
-            const { data, error } = await supabase
-                .from('subjects')
-                .insert([{
-                    ...newSubject,
-                    user_id: user.id,
-                    // Ensure category is set, default to 'academic' if missing
-                    category: newSubject.category || 'academic'
-                }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['subjects']);
-        },
-    });
+    const addSubject = useMutation({ mutationFn: newSubject => api.post('/subjects', { ...newSubject, category: newSubject.category || 'academic' }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subjects'] }) });
+    const markAttendance = useMutation({ mutationFn: ({ subjectId, status }) => api.post(`/subjects/${subjectId}/attendance`, { status }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subjects'] }) });
+    const deleteSubject = useMutation({ mutationFn: subjectId => api.delete(`/subjects/${subjectId}`), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subjects'] }) });
+    const deleteAttendanceLog = useMutation({ mutationFn: ({ subjectId, logId }) => api.delete(`/subjects/${subjectId}/attendance/${logId}`), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subjects'] }) });
+    const updateAttendanceLog = useMutation({ mutationFn: ({ subjectId, logId, status }) => api.patch(`/subjects/${subjectId}/attendance/${logId}`, { status }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subjects'] }) });
 
-    const markAttendance = useMutation({
-        mutationFn: async ({ subjectId, status }) => {
-            const { error } = await supabase
-                .from('attendance_logs')
-                .insert([{ subject_id: subjectId, status }]);
-            if (error) throw error;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['subjects']);
-        },
-    });
-
-    const deleteSubject = useMutation({
-        mutationFn: async (subjectId) => {
-            const { error } = await supabase
-                .from('subjects')
-                .delete()
-                .eq('id', subjectId);
-            if (error) throw error;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['subjects']);
-        },
-    });
-
-    const deleteAttendanceLog = useMutation({
-        mutationFn: async (logId) => {
-            const { error } = await supabase
-                .from('attendance_logs')
-                .delete()
-                .eq('id', logId);
-            if (error) throw error;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['subjects']);
-        },
-    });
-
-    const updateAttendanceLog = useMutation({
-        mutationFn: async ({ logId, status }) => {
-            const { error } = await supabase
-                .from('attendance_logs')
-                .update({ status })
-                .eq('id', logId);
-            if (error) throw error;
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['subjects']);
-        },
-    });
-
-    return {
-        subjects,
-        isLoading,
-        addSubject,
-        markAttendance,
-        deleteSubject,
-        deleteAttendanceLog,
-        updateAttendanceLog,
-    };
+    return { subjects, isLoading, addSubject, markAttendance, deleteSubject, deleteAttendanceLog, updateAttendanceLog };
 }

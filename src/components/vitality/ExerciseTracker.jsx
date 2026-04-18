@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Dumbbell, Activity, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { supabase } from '../../lib/supabase';
+import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { format } from 'date-fns';
 import { calculateExerciseCalories, EXERCISE_METS, GYM_EXERCISES } from '../../utils/fitnessCalculators';
@@ -52,31 +52,16 @@ export default function ExerciseTracker({ userWeight, onUpdate }) {
     const fetchLogs = async () => {
         setLoading(true);
         const formattedDate = format(date, 'yyyy-MM-dd');
-        const { data, error } = await supabase
-            .from('exercise_logs')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('date', formattedDate)
-            .order('created_at', { ascending: true });
-
-        if (error) console.error('Error fetching exercise logs:', error);
-        else setLogs(data || []);
+        const data = await api.get(`/vitality/exercise-logs?date=${formattedDate}`);
+        setLogs((data || []).map(log => ({ ...log, id: log._id, exercise_type: log.exerciseType, duration_minutes: log.durationMinutes, calories_burned: log.caloriesBurned, weight_lifted: log.weightLifted })));
         setLoading(false);
     };
 
     const syncDailyMetrics = async (updatedLogs) => {
         const totalBurned = updatedLogs.reduce((acc, log) => acc + (log.calories_burned || 0), 0);
 
-        const { error } = await supabase
-            .from('daily_metrics')
-            .upsert({
-                user_id: user.id,
-                date: format(date, 'yyyy-MM-dd'),
-                calories_burned: totalBurned
-            }, { onConflict: 'user_id, date' });
-
-        if (error) console.error('Error syncing daily metrics:', error);
-        else if (onUpdate) onUpdate(); // Trigger refresh in parent
+        await api.put('/vitality/metrics', { date: format(date, 'yyyy-MM-dd'), caloriesBurned: totalBurned });
+        if (onUpdate) onUpdate();
     };
 
     const handleAddLog = async (e) => {
@@ -96,26 +81,9 @@ export default function ExerciseTracker({ userWeight, onUpdate }) {
             return;
         }
 
-        const { data, error } = await supabase
-            .from('exercise_logs')
-            .insert([{
-                user_id: user.id,
-                date: format(date, 'yyyy-MM-dd'),
-                exercise_type: newLog.type,
-                duration_minutes: Math.round(finalDuration),
-                calories_burned: parseInt(newLog.calories) || 0,
-                sets: mode === 'gym' ? (parseInt(newLog.sets) || 0) : null,
-                reps: mode === 'gym' ? (parseInt(newLog.reps) || 0) : null,
-                weight_lifted: mode === 'gym' ? (parseFloat(newLog.weight) || 0) : null
-            }])
-            .select()
-            .single();
-
-        if (error) {
-            console.error('Error adding exercise log:', error);
-            toast.error('Failed to add exercise log');
-        } else {
-            const updatedLogs = [...logs, data];
+        const data = await api.post('/vitality/exercise-logs', { date: format(date, 'yyyy-MM-dd'), exerciseType: newLog.type, durationMinutes: Math.round(finalDuration), caloriesBurned: parseInt(newLog.calories) || 0, sets: mode === 'gym' ? (parseInt(newLog.sets) || 0) : null, reps: mode === 'gym' ? (parseInt(newLog.reps) || 0) : null, weightLifted: mode === 'gym' ? (parseFloat(newLog.weight) || 0) : null });
+        if (data) {
+            const updatedLogs = [...logs, { ...data, id: data._id, exercise_type: data.exerciseType, duration_minutes: data.durationMinutes, calories_burned: data.caloriesBurned, weight_lifted: data.weightLifted }];
             setLogs(updatedLogs);
             syncDailyMetrics(updatedLogs);
             resetForm();
@@ -128,13 +96,8 @@ export default function ExerciseTracker({ userWeight, onUpdate }) {
     };
 
     const handleDeleteLog = async (id) => {
-        const { error } = await supabase
-            .from('exercise_logs')
-            .delete()
-            .eq('id', id);
-
-        if (error) console.error('Error deleting exercise log:', error);
-        else {
+        await api.delete(`/vitality/exercise-logs/${id}`);
+        {
             const updatedLogs = logs.filter(l => l.id !== id);
             setLogs(updatedLogs);
             syncDailyMetrics(updatedLogs);
