@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Dumbbell, Activity, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import { format } from 'date-fns';
 import { calculateExerciseCalories, EXERCISE_METS, GYM_EXERCISES } from '../../utils/fitnessCalculators';

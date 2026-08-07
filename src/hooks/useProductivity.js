@@ -1,64 +1,44 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
 import { useAuth } from './useAuth';
+import { api } from '../lib/api';
 
-export function useProductivity() {
+export function useProductivity(projectId) {
     const { user } = useAuth();
     const queryClient = useQueryClient();
 
     const { data: tasks, isLoading } = useQuery({
-        queryKey: ['tasks', user?.id],
+        queryKey: ['tasks', user?.id, projectId],
         queryFn: async () => {
             if (!user) return [];
-            const { data, error } = await supabase
-                .from('tasks')
-                .select('*')
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-            if (error) throw error;
-            return data;
+            return api.productivity.getTasks(projectId);
         },
         enabled: !!user,
     });
 
     const addTask = useMutation({
         mutationFn: async (newTask) => {
-            const { data, error } = await supabase
-                .from('tasks')
-                .insert([{ ...newTask, user_id: user.id }])
-                .select()
-                .single();
-            if (error) throw error;
-            return data;
+            return api.productivity.createTask({ ...newTask, project_id: projectId });
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
+            queryClient.invalidateQueries(['tasks', user?.id, projectId]);
         },
     });
 
     const updateTaskStatus = useMutation({
         mutationFn: async ({ taskId, status }) => {
-            const { error } = await supabase
-                .from('tasks')
-                .update({ status })
-                .eq('id', taskId);
-            if (error) throw error;
+            return api.productivity.updateTask(taskId, { status });
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
+            queryClient.invalidateQueries(['tasks', user?.id, projectId]);
         },
     });
 
     const deleteTask = useMutation({
         mutationFn: async (taskId) => {
-            const { error } = await supabase
-                .from('tasks')
-                .delete()
-                .eq('id', taskId);
-            if (error) throw error;
+            return api.productivity.deleteTask(taskId);
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['tasks']);
+            queryClient.invalidateQueries(['tasks', user?.id, projectId]);
         },
     });
 

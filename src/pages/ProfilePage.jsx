@@ -2,12 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { User, Save, Loader2, Activity, Building2, Check, Camera, Upload, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../hooks/useAuth';
-import { supabase } from '../lib/supabase';
-import { useInstitutions } from '../hooks/useInstitutions';
+import { api, ApiError } from '../lib/api';
 
 export default function ProfilePage() {
-    const { user } = useAuth();
-    const { searchInstitutions } = useInstitutions();
+    const { user, updateProfile } = useAuth();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -16,21 +14,19 @@ export default function ProfilePage() {
 
     // Profile State
     const [profile, setProfile] = useState({
-        username: '',
         full_name: '',
         avatar_url: '',
         caloric_target: 2000,
         hydration_target: 2500,
         weight: '',
         height: '',
-        institution_id: null,
         gender: '',
         dob: '',
         activity_level: '',
         fitness_goal: ''
     });
 
-    // Institution Search State
+    // Institution Search State (kept for UI but disabled since not in backend yet)
     const [institutionSearch, setInstitutionSearch] = useState('');
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [filteredInstitutions, setFilteredInstitutions] = useState([]);
@@ -40,32 +36,19 @@ export default function ProfilePage() {
         async function fetchProfile() {
             if (!user) return;
             try {
-                const { data, error } = await supabase
-                    .from('profiles')
-                    .select('*, institutions(name)')
-                    .eq('id', user.id)
-                    .single();
-
-                if (error) throw error;
-                if (data) {
-                    setProfile({
-                        username: data.username || '',
-                        full_name: data.full_name || '',
-                        avatar_url: data.avatar_url || '',
-                        caloric_target: data.caloric_target || 2000,
-                        hydration_target: data.hydration_target || 2500,
-                        weight: data.weight || '',
-                        height: data.height || '',
-                        institution_id: data.institution_id,
-                        gender: data.gender || '',
-                        dob: data.dob || '',
-                        activity_level: data.activity_level || '',
-                        fitness_goal: data.fitness_goal || ''
-                    });
-                    if (data.institutions?.name) {
-                        setInstitutionSearch(data.institutions.name);
-                    }
-                }
+                const data = await api.users.getProfile();
+                setProfile({
+                    full_name: data.name || '',
+                    avatar_url: data.avatar_url || '',
+                    caloric_target: data.caloric_target || 2000,
+                    hydration_target: data.hydration_target || 2500,
+                    weight: data.weight || '',
+                    height: data.height || '',
+                    gender: data.gender || '',
+                    dob: data.dob || '',
+                    activity_level: data.activity_level || '',
+                    fitness_goal: data.fitness_goal || ''
+                });
             } catch (error) {
                 console.error('Error fetching profile:', error);
             } finally {
@@ -74,25 +57,6 @@ export default function ProfilePage() {
         }
         fetchProfile();
     }, [user]);
-
-    // Server-side Search with Debounce
-    useEffect(() => {
-        if (!institutionSearch || !showSuggestions) {
-            setFilteredInstitutions([]);
-            return;
-        }
-
-        const delayDebounceFn = setTimeout(async () => {
-            try {
-                const results = await searchInstitutions(institutionSearch);
-                setFilteredInstitutions(results || []);
-            } catch (error) {
-                console.error("Search error:", error);
-            }
-        }, 300); // 300ms debounce
-
-        return () => clearTimeout(delayDebounceFn);
-    }, [institutionSearch, showSuggestions]);
 
     // Camera Logic
     const startCamera = async () => {
@@ -128,7 +92,7 @@ export default function ProfilePage() {
         canvas.toBlob(async (blob) => {
             if (!blob) return;
             const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" });
-            await uploadAvatar({ target: { files: [file] } }); // Reuse upload logic
+            await uploadAvatar({ target: { files: [file] } });
             stopCamera();
         }, 'image/jpeg');
     };
@@ -141,20 +105,10 @@ export default function ProfilePage() {
             }
 
             const file = event.target.files[0];
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${user.id}-${Math.random()}.${fileExt}`;
-            const filePath = `${fileName}`;
-
-            const { error: uploadError } = await supabase.storage
-                .from('avatars')
-                .upload(filePath, file);
-
-            if (uploadError) {
-                throw uploadError;
-            }
-
-            const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-            setProfile(prev => ({ ...prev, avatar_url: data.publicUrl }));
+            // Convert to base64 for now (in production, upload to a file service)
+            const base64 = await fileToBase64(file);
+            setProfile(prev => ({ ...prev, avatar_url: base64 }));
+            toast.success('Avatar updated! Save to persist.');
         } catch (error) {
             toast.error('Error uploading avatar: ' + error.message);
         } finally {
@@ -162,96 +116,36 @@ export default function ProfilePage() {
         }
     };
 
+    const fileToBase64 = (file) => {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+        });
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setSaving(true);
         try {
-            // Validate Institution Selection
-            let finalInstitutionId = profile.institution_id;
-
-            if (institutionSearch) {
-                // Check if the typed name matches any of the currently filtered options
-                // OR if the user has already selected a valid ID (profile.institution_id) and the name matches
-                const match = filteredInstitutions.find(i => i.name.toLowerCase() === institutionSearch.toLowerCase());
-
-                if (match) {
-                    finalInstitutionId = match.id;
-                } else if (profile.institution_id) {
-                    // If we have an ID, but the search text might be slightly different or just re-typed
-                    // We should ideally verify, but for now, if they selected it, it's fine.
-                    // Simplified: If search text exists, it MUST match a result in the dropdown.
-                    // But since we debounce, filteredInstitutions might be empty if they typed fast.
-                    // So we trust the ID if it's set.
-                    finalInstitutionId = profile.institution_id;
-                } else {
-                    toast.error("Please select a valid institution from the list.");
-                    setSaving(false);
-                    return;
-                }
-            } else {
-                finalInstitutionId = null;
-            }
-
             const updates = {
                 ...profile,
                 weight: profile.weight === '' ? null : parseFloat(profile.weight),
                 height: profile.height === '' ? null : parseFloat(profile.height),
                 caloric_target: parseInt(profile.caloric_target) || 0,
                 hydration_target: parseInt(profile.hydration_target) || 0,
-                institution_id: finalInstitutionId,
-                updated_at: new Date(),
             };
 
-            console.log("Sending updates:", updates); // Debug log
-
-            const { error } = await supabase
-                .from('profiles')
-                .update(updates)
-                .eq('id', user.id);
-
-            if (error) {
-                if (error.code === '23505') { // Unique violation code
-                    throw new Error('Username already taken. Please choose another.');
-                }
-                throw error;
-            }
+            await updateProfile(updates);
             toast.success('Profile updated successfully!');
         } catch (error) {
             console.error('Error updating profile:', error);
-            toast.error(error.message || 'Failed to update profile.');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleSync = async () => {
-        if (!confirm('This will fetch the full college list and add missing ones to your database. Continue?')) return;
-        setSaving(true);
-        try {
-            const res = await fetch('https://raw.githubusercontent.com/VarthanV/Indian-Colleges-List/master/colleges.json');
-            if (!res.ok) throw new Error('Failed to fetch');
-            const data = await res.json();
-            if (!Array.isArray(data)) throw new Error('Invalid data format');
-
-            const colleges = data
-                .filter(c => c.college)
-                .map(c => ({ name: c.college, type: c.college_type || 'College' }));
-
-            const uniqueColleges = Array.from(new Map(colleges.map(item => [item.name, item])).values());
-            const chunkSize = 100;
-            for (let i = 0; i < uniqueColleges.length; i += chunkSize) {
-                const chunk = uniqueColleges.slice(i, i + chunkSize);
-                const { error } = await supabase
-                    .from('institutions')
-                    .upsert(chunk, { onConflict: 'name', ignoreDuplicates: true });
-                if (error) console.error('Chunk error:', error);
+            if (error instanceof ApiError && error.status === 409) {
+                toast.error('Username already taken. Please choose another.');
+            } else {
+                toast.error(error.message || 'Failed to update profile.');
             }
-
-            toast.success(`Database synced! Processed ${uniqueColleges.length} colleges.`);
-            window.location.reload();
-        } catch (err) {
-            console.error('Sync failed:', err);
-            toast.error('Sync failed. Check console.');
         } finally {
             setSaving(false);
         }
@@ -356,17 +250,6 @@ export default function ProfilePage() {
                                     className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                                 />
                             </div>
-                            <div>
-                                <label className="block text-sm font-medium text-slate-400 mb-1">Username</label>
-                                <input
-                                    type="text"
-                                    value={profile.username}
-                                    onChange={(e) => setProfile({ ...profile, username: e.target.value })}
-                                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                    required
-                                    minLength={3}
-                                />
-                            </div>
                             <div className="relative">
                                 <label className="block text-sm font-medium text-slate-400 mb-1">Institution / College</label>
                                 <div className="relative">
@@ -374,40 +257,14 @@ export default function ProfilePage() {
                                     <input
                                         type="text"
                                         value={institutionSearch}
-                                        onChange={(e) => {
-                                            setInstitutionSearch(e.target.value);
-                                            setShowSuggestions(true);
-                                            if (profile.institution_id) {
-                                                setProfile(p => ({ ...p, institution_id: null }));
-                                            }
-                                        }}
+                                        onChange={(e) => setInstitutionSearch(e.target.value)}
                                         onFocus={() => setShowSuggestions(true)}
                                         onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-                                        placeholder="Search your college..."
+                                        placeholder="Feature coming soon..."
                                         className="w-full bg-slate-800 border border-slate-700 rounded-lg pl-10 pr-4 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        disabled
                                     />
                                 </div>
-
-                                {/* Suggestions Dropdown */}
-                                {showSuggestions && filteredInstitutions.length > 0 && (
-                                    <div className="absolute z-10 w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl max-h-60 overflow-y-auto">
-                                        {filteredInstitutions.map((inst) => (
-                                            <button
-                                                key={inst.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    setInstitutionSearch(inst.name);
-                                                    setProfile(p => ({ ...p, institution_id: inst.id }));
-                                                    setShowSuggestions(false);
-                                                }}
-                                                className="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-white flex items-center justify-between group"
-                                            >
-                                                <span>{inst.name}</span>
-                                                {inst.id === profile.institution_id && <Check className="w-3 h-3 text-blue-500" />}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
                             </div>
                         </div>
 
@@ -511,14 +368,6 @@ export default function ProfilePage() {
                     </div>
 
                     <div className="pt-6 border-t border-slate-800 flex justify-between items-center">
-                        <button
-                            type="button"
-                            onClick={handleSync}
-                            className="text-xs text-slate-500 hover:text-blue-400 transition-colors"
-                        >
-                            Sync College Database
-                        </button>
-
                         <button
                             type="submit"
                             disabled={saving}

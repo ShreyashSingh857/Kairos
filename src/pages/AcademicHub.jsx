@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Loader2, BookOpen, UserCheck, Globe, FileText, Image, Link as LinkIcon, ExternalLink } from 'lucide-react';
 import { useSubjects } from '../hooks/useSubjects';
-import { usePublicResources } from '../hooks/useResources';
 import SubjectCard from '../components/academic/SubjectCard';
 import SyllabusCard from '../components/academic/SyllabusCard';
 
